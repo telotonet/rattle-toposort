@@ -1,0 +1,3 @@
+module(name = "rattle_toposort")
+
+bazel_dep(name = "rattle")

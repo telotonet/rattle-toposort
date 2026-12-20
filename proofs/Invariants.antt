@@ -1,0 +1,49 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.toposort.crate.given use
+    blockers-given, edges_in_range-given, emit_ready-given, find_cycle-given, reversed_from-given,
+    toposort-given
+from Rattle.toposort.specs use BlockInv, EmitInv, RevInv, State, WalkInv, count, get_elem?
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, length, take, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+
+abbrev pub edges_in_range {𝓁} : edges_in_range-given {𝓁, _}
+edges_in_range = record {
+  loop-i = λ now.
+      (now.i ≤ length now.edges.now)
+      × ((e u v : ℕ) → e < now.i → get_elem? now.edges.now e ≡ Some (u, v) → (u < now.n) × (v < now.n));
+  loop-i-measure = λ now. length now.edges - now.i;
+}
+
+abbrev pub toposort {𝓁} : toposort-given {𝓁, _}
+toposort = record {
+  rounds = λ now. State now.n now.edges.now now.done now.order;
+  rounds-measure = λ now. now.n - length now.order;
+}
+
+abbrev pub blockers {𝓁} : blockers-given {𝓁, _}
+blockers = record {
+  loop-i = λ now. BlockInv now.n now.edges.now now.order.now now.pred now.i;
+  loop-i-measure = λ now. length now.edges - now.i;
+}
+
+abbrev pub emit_ready {𝓁} : emit_ready-given {𝓁, _}
+emit_ready = record {
+  loop-v = λ now.
+      EmitInv now.n now.edges.now now.pred.now now.args.order.old now.done.old now.order.old now.undone now.v;
+  loop-v-measure = λ now. now.n - now.v;
+}
+
+abbrev pub find_cycle {𝓁} : find_cycle-given {𝓁, _}
+find_cycle = record {
+  loop-seen = λ now. WalkInv now.n now.edges.now now.order.now now.seen now.path now.cur;
+  loop-seen-measure = λ now. count now.n now.seen;
+}
+
+abbrev pub reversed_from {𝓁} : reversed_from-given {𝓁, _}
+reversed_from = record {
+  loop-k = λ now. RevInv now.path.now now.s now.out now.k;
+  loop-k-measure = λ now. now.k;
+}

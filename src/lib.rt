@@ -1,0 +1,201 @@
+#![targets("x86_64-linux")]
+
+//! Topological sort of a directed graph, with cycle detection.
+//!
+//! A graph has the vertices `0..n` and a slice of edges `(from, to)`. `toposort` gives
+//! either an order of all the vertices in which every edge points forward, or a cycle
+//! of the graph, which shows that no such order exists.
+
+ghost { from Rattle.toposort.specs use mem, get_elem?, get_or };
+
+/// `true` if every edge joins two vertices below `n`, which `toposort` requires.
+#[total]
+pub fn edges_in_range(n: usize, edges: &[(usize, usize)]) -> bool
+    ensures sound { result ≡ true → specs.InRange n edges.now }
+    ensures exact { result ≡ false → specs.InRange n edges.now → ⊥ }
+{
+    let mut i = 0;
+    while i < edges.len() {
+        let (u, v) = edges[i];
+        if u >= n || v >= n {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Sorts the vertices `0..n` so that each edge `(u, v)` has `u` before `v`.
+///
+/// `Ok(order)` holds each vertex once. `Err(cycle)` holds the vertices of a cycle
+/// `cycle[0] → cycle[1] → .. → cycle[k] → cycle[0]`, each step an edge of the graph,
+/// so no such order exists. Each round costs O(n + edges), and there are at most as
+/// many rounds as the longest path has vertices.
+#[total]
+pub fn toposort(n: usize, edges: &[(usize, usize)]) -> Result<Vec<usize>, Vec<usize>>
+    requires { specs.InRange n edges.now }
+    ensures sorted { (order : List ℕ) → result ≡ Ok order → specs.IsTopoOrder n edges.now order }
+    ensures cycle { (c : List ℕ) → result ≡ Err c → specs.IsCycle edges.now c }
+    ensures no_order { (c : List ℕ) → result ≡ Err c → (o : List ℕ) → specs.IsTopoOrder n edges.now o → ⊥ }
+{
+    let mut done = vec![false; n];
+    let mut order: Vec<usize> = Vec::new();
+    'rounds: loop {
+        let pred = blockers(n, edges, &done, &order);
+        let before = order.len();
+        let undone = emit_ready(n, edges, &pred, &mut done, &mut order);
+        if undone == n {
+            return Ok(order);
+        }
+        if order.len() == before {
+            return Err(find_cycle(n, edges, &order, &pred, undone));
+        }
+    }
+}
+
+/// For each vertex, an edge into it from a vertex that isn't done, or `n` if none.
+#[total]
+fn blockers(n: usize, edges: &[(usize, usize)], done: &Vec<bool>, order: &Vec<usize>) -> Vec<usize>
+    requires range { specs.InRange n edges.now }
+    requires state { specs.State n edges.now done.now order.now }
+    ensures len { length result ≡ n }
+    ensures at_most { specs.AtMost n result }
+    ensures blocked { specs.HasBlocker n edges.now order.now result (length edges.now) }
+    ensures free { specs.Free n edges.now order.now result (length edges.now) }
+{
+    let mut pred = vec![n; n];
+    let mut i = 0;
+    while i < edges.len() {
+        let (u, v) = edges[i];
+        if !done[u] {
+            pred[v] = u;
+        }
+        i += 1;
+    }
+    pred
+}
+
+/// Appends each vertex that isn't done and has no blocker. Returns a vertex that is
+/// still not done, or `n` if there is none.
+#[total]
+fn emit_ready(
+    n: usize,
+    edges: &[(usize, usize)],
+    pred: &Vec<usize>,
+    done: &mut Vec<bool>,
+    order: &mut Vec<usize>,
+) -> usize
+    requires state { specs.State n edges.now done.old order.old }
+    requires pred_len { length pred.now ≡ n }
+    requires at_most { specs.AtMost n pred.now }
+    requires free { specs.Free n edges.now order.old pred.now (length edges.now) }
+    ensures state { specs.State n edges.now done.new order.new }
+    ensures grows { take (length order.old) order.new ≡ order.old }
+    ensures bound { result ≤ n }
+    ensures all_done { result ≡ n → specs.Covers n order.new }
+    ensures undone { result < n → mem result order.new ≡ false }
+    ensures stuck {
+        length order.new ≡ length order.old
+        → (w : ℕ) → w < n → mem w order.new ≡ false → (p : ℕ) → get_elem? pred.now w ≡ Some p → p < n
+    }
+{
+    let mut undone = n;
+    let mut v = 0;
+    while v < n {
+        if !done[v] {
+            if pred[v] == n {
+                order.push(v);
+                done[v] = true;
+            } else {
+                undone = v;
+            }
+        }
+        v += 1;
+    }
+    undone
+}
+
+/// Walks back from `start` along `pred` until a vertex repeats, and returns that cycle.
+#[total]
+fn find_cycle(n: usize, edges: &[(usize, usize)], order: &Vec<usize>, pred: &Vec<usize>, start: usize) -> Vec<usize>
+    requires pred_len { length pred.now ≡ n }
+    requires start { start < n }
+    requires start_undone { mem start order.now ≡ false }
+    requires blocked { specs.HasBlocker n edges.now order.now pred.now (length edges.now) }
+    requires stuck {
+        (w : ℕ) → w < n → mem w order.now ≡ false → (p : ℕ) → get_elem? pred.now w ≡ Some p → p < n
+    }
+    ensures { specs.IsCycle edges.now result }
+{
+    let mut seen = vec![n; n];
+    let mut path: Vec<usize> = Vec::new();
+    let mut cur = start;
+    while seen[cur] == n {
+        seen[cur] = path.len();
+        path.push(cur);
+        cur = pred[cur];
+    }
+    let s = seen[cur];
+    reversed_from(&path, s)
+}
+
+/// `path[len - 1], path[len - 2], .., path[s]`.
+#[total]
+fn reversed_from(path: &Vec<usize>, s: usize) -> Vec<usize>
+    requires { s ≤ length path.now }
+    ensures len { length result ≡ length path.now - s }
+    ensures at { (i : ℕ) → i < length result → get_or result i 0 ≡ get_or path.now (length path.now - 1 - i) 0 }
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut k = path.len();
+    while k > s {
+        k -= 1;
+        out.push(path[k]);
+    }
+    out
+}
+
+#[test]
+fn sorts_a_diamond() {
+    let edges = [(0, 1), (0, 2), (1, 3), (2, 3)];
+    match toposort(4, &edges) {
+        Ok(order) => {
+            assert!(order.len() == 4);
+            assert!(order[0] == 0 && order[3] == 3);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn finds_a_cycle() {
+    let edges = [(0, 1), (1, 2), (2, 0), (3, 0)];
+    match toposort(4, &edges) {
+        Ok(_) => assert!(false),
+        Err(cycle) => {
+            assert!(cycle.len() == 3);
+        }
+    }
+}
+
+#[test]
+fn self_loop_is_a_cycle() {
+    let edges = [(0, 1), (1, 1)];
+    match toposort(2, &edges) {
+        Ok(_) => assert!(false),
+        Err(cycle) => {
+            assert!(cycle.len() == 1 && cycle[0] == 1);
+        }
+    }
+}
+
+#[test]
+fn empty_graph() {
+    let edges: [(usize, usize); 0] = [];
+    match toposort(3, &edges) {
+        Ok(order) => assert!(order.len() == 3 && order[0] == 0 && order[1] == 1 && order[2] == 2),
+        Err(_) => assert!(false),
+    }
+    assert!(edges_in_range(3, &[(0, 2)]));
+    assert!(!edges_in_range(3, &[(0, 3)]));
+}

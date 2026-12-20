@@ -1,0 +1,134 @@
+-- A graph has the vertices 0, 1, .., n - 1, and a list of edges `(from, to)`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, take, true, ℕ, ◌||◌, ◌+◌, ◌-◌,
+    ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+pub from native.List use get_elem?, get_or
+
+-- Every edge joins two vertices below `n`.
+abbrev pub InRange : ℕ → List (ℕ × ℕ) → Type 0
+InRange n edges = (e u v : ℕ) → get_elem? edges e ≡ Some (u, v) → (u < n) × (v < n)
+
+-- `true` if `x` is in the list.
+abbrev pub mem : ℕ → List ℕ → Bool
+mem _ [] = false
+mem x (y ∷ ys) = eqb x y || mem x ys
+
+-- No vertex appears twice.
+abbrev pub NoDup : List ℕ → Type 0
+NoDup order = (i j x : ℕ) → get_elem? order i ≡ Some x → get_elem? order j ≡ Some x → i ≡ j
+
+-- Every vertex in the list is below `n`.
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below n order = (i x : ℕ) → get_elem? order i ≡ Some x → x < n
+
+-- Every vertex below `n` is in the list.
+abbrev pub Covers : ℕ → List ℕ → Type 0
+Covers n order = (v : ℕ) → v < n → mem v order ≡ true
+
+-- For each edge `(u, v)`, `u` comes before every place where `v` is.
+abbrev pub Sorted : List (ℕ × ℕ) → List ℕ → Type 0
+Sorted edges order =
+    (j v : ℕ) → get_elem? order j ≡ Some v
+    → (e u : ℕ) → get_elem? edges e ≡ Some (u, v) → mem u (take j order) ≡ true
+
+-- A topological order: each vertex below `n` exactly once, and each edge points forward.
+abbrev pub IsTopoOrder : ℕ → List (ℕ × ℕ) → List ℕ → Type 0
+IsTopoOrder n edges order =
+    (length order ≡ n) × NoDup order × Below n order × Covers n order × Sorted edges order
+
+-- There is an edge from `u` to `v`.
+abbrev pub Edge : List (ℕ × ℕ) → ℕ → ℕ → Type 0
+Edge edges u v = (e : ℕ) × (get_elem? edges e ≡ Some (u, v))
+
+-- A cycle c0 → c1 → .. → ck → c0 along edges of the graph: at least one vertex, none twice.
+abbrev pub IsCycle : List (ℕ × ℕ) → List ℕ → Type 0
+IsCycle edges c =
+    (0 < length c)
+    × ((i : ℕ) → suc i < length c → Edge edges (get_or c i 0) (get_or c (suc i) 0))
+    × Edge edges (get_or c (length c - 1) 0) (get_or c 0 0)
+    × NoDup c
+
+-- How many entries of a list are `false`.
+abbrev pub falses : List Bool → ℕ
+falses [] = 0
+falses (b ∷ bs) = cond b 0 1 + falses bs
+
+-- How many entries of a list are `n`.
+abbrev pub count : ℕ → List ℕ → ℕ
+count _ [] = 0
+count n (x ∷ xs) = cond (eqb x n) 1 0 + count n xs
+
+-- What the sort keeps between rounds: `done` marks the vertices already in `order`.
+abbrev pub State : ℕ → List (ℕ × ℕ) → List Bool → List ℕ → Type 0
+State n edges done order =
+    (length done ≡ n)
+    × ((w : ℕ) → w < n → get_elem? done w ≡ Some (mem w order))
+    × (length order + falses done ≡ n)
+    × NoDup order
+    × Below n order
+    × Sorted edges order
+
+-- For a round, `pred` names for each vertex `v` an edge into `v` from a vertex not in
+-- `order`, or else holds `n`.
+abbrev pub HasBlocker : ℕ → List (ℕ × ℕ) → List ℕ → List ℕ → ℕ → Type 0
+HasBlocker n edges order pred k =
+    (v p : ℕ) → get_elem? pred v ≡ Some p → p < n
+    → (mem p order ≡ false) × ((e : ℕ) × (e < k) × (get_elem? edges e ≡ Some (p, v)))
+
+-- If `pred` holds `n` for `v`, every edge into `v` (among the first `k`) is from `order`.
+abbrev pub Free : ℕ → List (ℕ × ℕ) → List ℕ → List ℕ → ℕ → Type 0
+Free n edges order pred k =
+    (v : ℕ) → get_elem? pred v ≡ Some n
+    → (e u : ℕ) → e < k → get_elem? edges e ≡ Some (u, v) → mem u order ≡ true
+
+abbrev pub AtMost : ℕ → List ℕ → Type 0
+AtMost n pred = (v p : ℕ) → get_elem? pred v ≡ Some p → p ≤ n
+
+-- A walk back along `pred`: each vertex has an edge into the one before it.
+abbrev pub Chain : List (ℕ × ℕ) → List ℕ → Type 0
+Chain edges path = (k : ℕ) → suc k < length path → Edge edges (get_or path (suc k) 0) (get_or path k 0)
+
+-- ---- The loop invariants of the sort, named here so that lemmas can state them.
+-- `blockers`, after the first `i` edges.
+abbrev pub BlockInv : ℕ → List (ℕ × ℕ) → List ℕ → List ℕ → ℕ → Type 0
+BlockInv n edges order pred i =
+    (i ≤ length edges)
+    × (length pred ≡ n)
+    × AtMost n pred
+    × HasBlocker n edges order pred i
+    × Free n edges order pred i
+
+-- `emit_ready`, before vertex `v`. `order0` is the order on entry.
+abbrev pub EmitInv : ℕ → List (ℕ × ℕ) → List ℕ → List ℕ → List Bool → List ℕ → ℕ → ℕ → Type 0
+EmitInv n edges pred order0 done order undone v =
+    (v ≤ n)
+    × State n edges done order
+    × (take (length order0) order ≡ order0)
+    × Free n edges order pred (length edges)
+    × (undone ≤ n)
+    × (undone ≡ n → (w : ℕ) → w < v → mem w order ≡ true)
+    × (undone < n → (undone < v) × (mem undone order ≡ false))
+    × (length order ≡ length order0
+        → (w : ℕ) → w < v → mem w order ≡ false → (p : ℕ) → get_elem? pred w ≡ Some p → p < n)
+
+-- `find_cycle`'s walk back along `pred`.
+abbrev pub WalkInv : ℕ → List (ℕ × ℕ) → List ℕ → List ℕ → List ℕ → ℕ → Type 0
+WalkInv n edges order seen path cur =
+    (length seen ≡ n)
+    × (cur < n)
+    × (mem cur order ≡ false)
+    × (length path + count n seen ≡ n)
+    × ((w q : ℕ) → get_elem? seen w ≡ Some q → q ≢ n → (q < length path) × (get_elem? path q ≡ Some w))
+    × Chain edges path
+    × (0 < length path → Edge edges cur (get_or path (length path - 1) 0))
+    × ((q w : ℕ) → get_elem? path q ≡ Some w → get_elem? seen w ≡ Some q)
+
+-- `reversed_from`, with `out` holding `path[len - 1], .., path[k]`.
+abbrev pub RevInv : List ℕ → ℕ → List ℕ → ℕ → Type 0
+RevInv path s out k =
+    (s ≤ k)
+    × (k ≤ length path)
+    × (length out ≡ length path - k)
+    × ((i : ℕ) → i < length out → get_or out i 0 ≡ get_or path (length path - 1 - i) 0)

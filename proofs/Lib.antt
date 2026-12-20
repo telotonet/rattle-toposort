@@ -1,0 +1,249 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lists
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, inl, inr, length, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use get_elem?, set
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.toposort.specs use HasBlocker, IsCycle, IsTopoOrder, State, count
+from Rattle.toposort.crate.proofs.Lists use
+    block-init, block-keep, block-set, block-transport, cycle-excludes-order, cycle-of-walk, nodup-of-seen, emit-block, emit-init,
+    emit-push, emit-skip, emit-transport, prefix-same, rev-step, rev-transport, some-inj, state-init,
+    topo-of-state, walk-init, walk-smaller, walk-step, walk-transport
+from Rattle.toposort.crate.needs use
+    blockers-loop-i-init-goal, blockers-loop-i-preserved-goal, edges_in_range-returns-clause-sound-goal,
+    emit_ready-loop-v-init-goal, emit_ready-loop-v-preserved-goal, find_cycle-loop-seen-init-goal,
+    find_cycle-loop-seen-preserved-goal, find_cycle-loop-seen-smaller-goal, find_cycle-returns-goal,
+    reversed_from-loop-k-preserved-goal, toposort-find_cycle-requires-clause-blocked-goal,
+    toposort-returns-then-len-before-clause-no_order-goal, toposort-returns-then-undone-n-clause-sorted-goal,
+    toposort-rounds-init-goal
+
+pub ruleset default_tactic = (auto)
+
+pub edges_in_range-returns-clause-sound {𝓁} : edges_in_range-returns-clause-sound-goal {𝓁}
+edges_in_range-returns-clause-sound known = λ _ e u v h.
+    let b : e < length known.args.edges.now = at_bound known.args.edges.now e h in
+    let l : known.len.result ≡ length known.args.edges.now = known.len.ensures.value in
+    let t : known.len.result ≤ known.loop-i.i = known.loop-i-test.is in
+    known.loop-i.invariant.1 e u v (omega) h
+
+pub toposort-rounds-init {𝓁} : toposort-rounds-init-goal {𝓁}
+toposort-rounds-init known =
+    subst (λ o. State known.args.n known.args.edges.now known.vec!from_zero-done.result o)
+      (sym known.new-order.ensures.value)
+      (state-init known.args.n known.args.edges.now known.vec!from_zero-done.result
+        known.vec!from_zero-done.ensures.elements)
+
+pub toposort-find_cycle-requires-clause-blocked {𝓁} : toposort-find_cycle-requires-clause-blocked-goal {𝓁}
+toposort-find_cycle-requires-clause-blocked known =
+    let e : length known.borrow-emit_ready-2.new ≡ length known.rounds.order =
+        sym known.len.ensures.value ∙ known.if-len-before.is ∙ known.len-before.ensures.value in
+    let same : known.borrow-emit_ready-2.new ≡ known.rounds.order =
+        prefix-same known.rounds.order known.borrow-emit_ready-2.new known.emit_ready-undone.ensures.grows e in
+    subst (λ o. HasBlocker known.args.n known.args.edges.now o known.blockers-pred.result (length known.args.edges.now))
+      (sym same) known.blockers-pred.ensures.blocked
+
+pub blockers-loop-i-init {𝓁} : blockers-loop-i-init-goal {𝓁}
+blockers-loop-i-init known =
+    block-init known.args.n known.args.edges.now known.args.order.now known.vec!from_elem-pred.result
+      (equal_copies _ _ known.vec!from_elem-pred.ensures.elements)
+
+pub blockers-loop-i-preserved {𝓁} : blockers-loop-i-preserved-goal {𝓁}
+blockers-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let n = known.args.n in
+    let edges = known.args.edges.now in
+    let order = known.args.order.now in
+    let done = known.args.done.now in
+    let pred = known.loop-i.pred in
+    let i = known.loop-i.i in
+    let u = known.element-edges.value.0 in
+    let v = known.element-edges.value.1 in
+    let il : i < length edges =
+        let t : i < known.len.result = known.loop-i-test.is in
+        let l : known.len.result ≡ length edges = known.len.ensures.value in
+        omega in
+    let he : get_elem? edges i ≡ Some (u, v) = known.element-edges.is in
+    let du0 : get_elem? done u ≡ Some known.element-value.value =
+        ap (λ l. get_elem? l u) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    elim known.if-not-deref.branch [
+      inl way ↦
+        let du : get_elem? done u ≡ Some false = du0 ∙ ap (λ b. Some b) way.if-not-deref.is in
+        let ep : set pred v u ≡ known.if-not-deref.pred =
+            ap (λ l. set l v u) (sym way.deref_mut.ensures.before) ∙ sym way.end-value
+            ∙ way.deref_mut.ensures.after ∙ sym way.pred-is in
+        block-transport n edges order (set pred v u) known.if-not-deref.pred (i + 1) known.i.result
+          (block-set n edges done order pred i u v inv il he known.requires.range known.requires.state.1 du)
+          ep (sym known.i.is)
+    | inr way ↦
+        let du : get_elem? done u ≡ Some true = du0 ∙ ap (λ b. Some b) way.if-not-deref.is in
+        block-transport n edges order pred known.if-not-deref.pred (i + 1) known.i.result
+          (block-keep n edges done order pred i u v inv il he known.requires.range known.requires.state.1 du)
+          (sym way.pred-is) (sym known.i.is)
+    ]
+
+pub emit_ready-loop-v-init {𝓁} : emit_ready-loop-v-init-goal {𝓁}
+emit_ready-loop-v-init known =
+    emit-init known.args.n known.args.edges.now known.args.pred.now known.args.done.old known.args.order.old
+      known.requires.state known.requires.free
+
+pub emit_ready-loop-v-preserved {𝓁} : emit_ready-loop-v-preserved-goal {𝓁}
+emit_ready-loop-v-preserved known =
+    let inv = known.loop-v.invariant in
+    let n = known.args.n in
+    let edges = known.args.edges.now in
+    let pred = known.args.pred.now in
+    let order0 = known.args.order.old in
+    let done = known.loop-v.done in
+    let order = known.loop-v.order in
+    let undone = known.loop-v.undone in
+    let v = known.loop-v.v in
+    let lt : v < n = known.loop-v-test.is in
+    let ev : v + 1 ≡ known.v.result = sym known.v.is in
+    let dv0 : get_elem? done v ≡ Some known.element-value.value =
+        ap (λ l. get_elem? l v) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    elim known.if-not-deref.branch [
+      inl way ↦
+        let dv : get_elem? done v ≡ Some false = dv0 ∙ ap (λ b. Some b) way.if-not-deref.is in
+        let pv0 : get_elem? pred v ≡ Some way.element-value-2.value =
+            ap (λ l. get_elem? l v) (sym way.deref-then-not-deref.ensures.value) ∙ way.element-value-2.is in
+        elim way.if-deref-n.branch [
+          inl pw ↦
+            let hp : get_elem? pred v ≡ Some n = pv0 ∙ ap (λ b. Some b) pw.if-deref-n.is in
+            let ed : set done v true ≡ known.if-not-deref.done =
+                ap (λ l. set l v true) (sym pw.deref_mut.ensures.before) ∙ sym pw.end-value
+                ∙ pw.deref_mut.ensures.after ∙ sym pw.done-is ∙ sym way.done-is in
+            let eo : order ++ [ v ] ≡ known.if-not-deref.order =
+                sym pw.push.ensures.value ∙ sym pw.order-is ∙ sym way.order-is in
+            let eu : undone ≡ known.if-not-deref.undone = sym pw.undone-is ∙ sym way.undone-is in
+            emit-transport n edges pred order0 (set done v true) known.if-not-deref.done (order ++ [ v ])
+              known.if-not-deref.order undone known.if-not-deref.undone (v + 1) known.v.result
+              (emit-push n edges pred order0 done order undone v inv lt dv hp)
+              ed eo eu ev
+        | inr pb ↦
+            let ed : done ≡ known.if-not-deref.done = sym pb.done-is ∙ sym way.done-is in
+            let eo : order ≡ known.if-not-deref.order = sym pb.order-is ∙ sym way.order-is in
+            let eu : v ≡ known.if-not-deref.undone = sym pb.undone-is ∙ sym way.undone-is in
+            emit-transport n edges pred order0 done known.if-not-deref.done order known.if-not-deref.order
+              v known.if-not-deref.undone (v + 1) known.v.result
+              (emit-block n edges pred order0 done order undone v way.element-value-2.value inv lt dv pv0
+                pb.if-deref-n.is known.requires.at_most)
+              ed eo eu ev
+        ]
+    | inr way ↦
+        let dv : get_elem? done v ≡ Some true = dv0 ∙ ap (λ b. Some b) way.if-not-deref.is in
+        emit-transport n edges pred order0 done known.if-not-deref.done order known.if-not-deref.order
+          undone known.if-not-deref.undone (v + 1) known.v.result
+          (emit-skip n edges pred order0 done order undone v inv lt dv)
+          (sym way.done-is) (sym way.order-is) (sym way.undone-is) ev
+    ]
+
+pub find_cycle-loop-seen-init {𝓁} : find_cycle-loop-seen-init-goal {𝓁}
+find_cycle-loop-seen-init known =
+    let n = known.args.n in
+    let edges = known.args.edges.now in
+    let order = known.args.order.now in
+    let seen = known.vec!from_elem-seen.result in
+    walk-transport n edges order seen seen [] known.new-path.result known.args.start known.args.start
+      (walk-init n edges order seen known.args.start
+        (equal_copies _ _ known.vec!from_elem-seen.ensures.elements)
+        known.requires.start known.requires.start_undone)
+      refl (sym known.new-path.ensures.value) refl
+
+pub find_cycle-loop-seen-preserved {𝓁} : find_cycle-loop-seen-preserved-goal {𝓁}
+find_cycle-loop-seen-preserved known =
+    let inv = known.loop-seen.invariant in
+    let n = known.args.n in
+    let edges = known.args.edges.now in
+    let order = known.args.order.now in
+    let pred = known.args.pred.now in
+    let seen = known.loop-seen.seen in
+    let path = known.loop-seen.path in
+    let cur = known.loop-seen.cur in
+    let next = known.element-value-3.value in
+    let hs : get_elem? seen cur ≡ Some n =
+        ap (λ l. get_elem? l cur) (sym known.deref.ensures.value) ∙ known.element-value.is
+        ∙ ap (λ b. Some b) known.loop-seen-test.is in
+    let hp : get_elem? pred cur ≡ Some next =
+        ap (λ l. get_elem? l cur) (sym known.deref-cur.ensures.value) ∙ known.element-value-3.is in
+    let es : set seen cur (length path) ≡ known.borrow-deref_mut.new =
+        ap (λ q. set seen cur q) (sym known.len-deref_mut.ensures.value)
+        ∙ ap (λ l. set l cur known.len-deref_mut.result) (sym known.deref_mut.ensures.before)
+        ∙ sym known.end-value ∙ known.deref_mut.ensures.after in
+    walk-transport n edges order (set seen cur (length path)) known.borrow-deref_mut.new
+      (path ++ [ cur ]) known.borrow-push.new next next
+      (walk-step n edges order pred seen path cur next (length edges) inv hs hp
+        known.requires.blocked known.requires.stuck)
+      es (sym known.push.ensures.value) refl
+
+pub find_cycle-loop-seen-smaller {𝓁} : find_cycle-loop-seen-smaller-goal {𝓁}
+find_cycle-loop-seen-smaller known =
+    let inv = known.loop-seen.invariant in
+    let n = known.args.n in
+    let seen = known.loop-seen.seen in
+    let path = known.loop-seen.path in
+    let cur = known.loop-seen.cur in
+    let hs : get_elem? seen cur ≡ Some n =
+        ap (λ l. get_elem? l cur) (sym known.deref.ensures.value) ∙ known.element-value.is
+        ∙ ap (λ b. Some b) known.loop-seen-test.is in
+    let es : set seen cur (length path) ≡ known.borrow-deref_mut.new =
+        ap (λ q. set seen cur q) (sym known.len-deref_mut.ensures.value)
+        ∙ ap (λ l. set l cur known.len-deref_mut.result) (sym known.deref_mut.ensures.before)
+        ∙ sym known.end-value ∙ known.deref_mut.ensures.after in
+    subst (λ l. count n l < count n seen) es (walk-smaller n seen path cur hs inv.3)
+
+pub find_cycle-returns {𝓁} : find_cycle-returns-goal {𝓁}
+find_cycle-returns known =
+    let inv = known.loop-seen.invariant in
+    let n = known.args.n in
+    let edges = known.args.edges.now in
+    let seen = known.loop-seen.seen in
+    let path = known.loop-seen.path in
+    let cur = known.loop-seen.cur in
+    let s = known.element-value-2.value in
+    let hs : get_elem? seen cur ≡ Some s =
+        ap (λ l. get_elem? l cur) (sym known.deref-s.ensures.value) ∙ known.element-value-2.is in
+    let hv : get_elem? seen cur ≡ Some known.element-value.value =
+        ap (λ l. get_elem? l cur) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let vs : known.element-value.value ≡ s = some-inj (sym hv ∙ hs) in
+    let ne : s ≢ n = λ q. known.loop-seen-test.is (vs ∙ q) in
+    let r : (s < length path) × (get_elem? path s ≡ Some cur) = inv.4 cur s hs ne in
+    cycle-of-walk edges path known.reversed_from.result cur s r.0 r.1 inv.5 (nodup-of-seen path seen inv.7) inv.6
+      known.reversed_from.ensures.len known.reversed_from.ensures.at
+
+pub reversed_from-loop-k-preserved {𝓁} : reversed_from-loop-k-preserved-goal {𝓁}
+reversed_from-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let path = known.args.path.now in
+    let s = known.args.s in
+    let k = known.loop-k.k in
+    let x = known.element-value.value in
+    let out = known.loop-k.out in
+    let hx : get_elem? path (k - 1) ≡ Some x =
+        ap (λ m. get_elem? path m) (sym known.k.is)
+        ∙ ap (λ l. get_elem? l known.k.result) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    rev-transport path s (out ++ [ x ]) known.borrow-push.new (k - 1) known.k.result
+      (rev-step path s out k x inv known.loop-k-test.is hx)
+      (sym known.push.ensures.value) (sym known.k.is)
+
+pub toposort-returns-then-undone-n-clause-sorted {𝓁} : toposort-returns-then-undone-n-clause-sorted-goal {𝓁}
+toposort-returns-then-undone-n-clause-sorted known = λ order h.
+    let o = known.borrow-emit_ready-2.new in
+    let e : o ≡ order = cc in
+    subst (λ x. IsTopoOrder known.args.n known.args.edges.now x) e
+      (topo-of-state known.args.n known.args.edges.now known.borrow-emit_ready.new o
+        known.emit_ready-undone.ensures.state
+        (known.emit_ready-undone.ensures.all_done known.if-undone-n.is))
+
+pub toposort-returns-then-len-before-clause-no_order {𝓁} : toposort-returns-then-len-before-clause-no_order-goal {𝓁}
+toposort-returns-then-len-before-clause-no_order known = λ c h o topo.
+    let e : known.find_cycle.result ≡ c = cc in
+    cycle-excludes-order known.args.n known.args.edges.now c o known.requires
+      (subst (λ x. IsCycle known.args.edges.now x) e known.find_cycle.ensures.value) topo

@@ -1,0 +1,636 @@
+-- Lemmas on lists, and one for each step of each loop of the sort.
+
+from Prim.Native.Nat use min, suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, take, true, ℕ, ◌||◌,
+    ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_end, at_front, at_set, at_set_other, at_set_same, same_or_not
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length-append,
+    length-replicate, length-set, length-take, replicate, set, take-append_of_le, take-length,
+    take_left
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.toposort.specs use
+    AtMost, Below, BlockInv, Chain, Covers, Edge, EmitInv, Free, HasBlocker, InRange, IsCycle, IsTopoOrder, NoDup,
+    RevInv, Sorted, State, WalkInv, count, falses, mem
+
+-- ---- Basic facts
+
+pub some-inj : {A : Type 0} {a b : A} → Some a ≡ Some b → a ≡ b
+some-inj p = cc
+
+pub none-not-some : {A : Type 0} {a : A} → None ≡ Some a → ⊥
+none-not-some p = cc
+
+pub true-not-false : true ≡ false → ⊥
+true-not-false p = cc
+
+pub pair-inj : {a b c d : ℕ} → ◌≡◌ {A = Option (ℕ × ℕ)} (Some (a, b)) (Some (c, d)) → (a ≡ c) × (b ≡ d)
+pair-inj p = (cc, cc)
+
+pub edge-eq : (edges : List (ℕ × ℕ)) (a b c d : ℕ) → Edge edges a b → a ≡ c → b ≡ d → Edge edges c d
+edge-eq edges a b c d h p q = subst (λ x. Edge edges x d) p (subst (λ y. Edge edges a y) q h)
+
+-- ---- Membership
+
+pub mem-snoc : (w v : ℕ) (xs : List ℕ) → mem w (xs ++ [ v ]) ≡ (mem w xs || eqb w v)
+mem-snoc w v [] = grind
+mem-snoc w v (y ∷ ys) = grind (mem-snoc w v ys)
+
+pub mem-snoc-true : (w v : ℕ) (xs : List ℕ) → mem w xs ≡ true → mem w (xs ++ [ v ]) ≡ true
+mem-snoc-true w v xs h = grind (mem-snoc w v xs)
+
+pub mem-snoc-self : (v : ℕ) (xs : List ℕ) → mem v (xs ++ [ v ]) ≡ true
+mem-snoc-self v xs = grind (mem-snoc v v xs)
+
+pub mem-snoc-other : (w v : ℕ) (xs : List ℕ) → w ≢ v → mem w (xs ++ [ v ]) ≡ mem w xs
+mem-snoc-other w v xs ne = grind (mem-snoc w v xs)
+
+pub mem-at : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → mem x xs ≡ true
+mem-at [] i x h = absurd (none-not-some h)
+mem-at (y ∷ ys) zero x h = let e : y ≡ x = some-inj h in grind
+mem-at (y ∷ ys) (suc i) x h = grind (mem-at ys i x h)
+
+-- ---- Appending one element
+
+pub snoc-at :
+    (xs : List ℕ) (v i x : ℕ) → get_elem? (xs ++ [ v ]) i ≡ Some x
+    → ((i < length xs) × (get_elem? xs i ≡ Some x)) ⊎ ((i ≡ length xs) × (x ≡ v))
+snoc-at xs v i x h =
+    let b : i < length (xs ++ [ v ]) = at_bound (xs ++ [ v ]) i h in
+    let l : length (xs ++ [ v ]) ≡ length xs + 1 = length-append xs [ v ] in
+    let cases : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim cases [
+      inl lt ↦ inl (lt, sym (at_front xs [ v ] i lt) ∙ h)
+    | inr ge ↦
+        let e : i ≡ length xs = omega in
+        let at : get_elem? (xs ++ [ v ]) i ≡ Some v = ap (λ k. get_elem? (xs ++ [ v ]) k) e ∙ at_end xs v in
+        inr (e, some-inj (sym h ∙ at))
+    ]
+
+pub get_or-snoc-last : (xs : List ℕ) (x i : ℕ) → i ≡ length xs → get_or (xs ++ [ x ]) i 0 ≡ x
+get_or-snoc-last xs x i e =
+    let z : i - length xs ≡ 0 = omega in
+    get_or-append_right xs [ x ] 0 i (omega) ∙ ap (λ k. get_or [ x ] k 0) z
+
+pub prefix-len : (a b : List ℕ) → take (length a) b ≡ a → length a ≤ length b
+prefix-len a b h =
+    let l : length (take (length a) b) ≡ min (length a) (length b) = length-take (length a) b in
+    let l2 : length (take (length a) b) ≡ length a = ap length h in
+    grind
+
+pub prefix-snoc : (a b : List ℕ) (v : ℕ) → take (length a) b ≡ a → take (length a) (b ++ [ v ]) ≡ a
+prefix-snoc a b v h = take-append_of_le (length a) b [ v ] (prefix-len a b h) ∙ h
+
+pub prefix-same : (a b : List ℕ) → take (length a) b ≡ a → length b ≡ length a → b ≡ a
+prefix-same a b h e = sym (take-length b) ∙ ap (λ k. take k b) e ∙ h
+
+-- ---- Counting
+
+pub falses-set : (bs : List Bool) (v : ℕ) → get_elem? bs v ≡ Some false → falses (set bs v true) + 1 ≡ falses bs
+falses-set [] v h = absurd (none-not-some h)
+falses-set (b ∷ bs) zero h = let e : b ≡ false = some-inj h in grind
+falses-set (b ∷ bs) (suc v) h = grind (falses-set bs v h)
+
+pub falses-replicate : (n : ℕ) → falses (replicate n false) ≡ n
+unfolding replicate
+falses-replicate zero = refl
+falses-replicate (suc n) = grind (falses-replicate n)
+
+pub count-set :
+    (xs : List ℕ) (w q n : ℕ) → get_elem? xs w ≡ Some n → q ≢ n → count n (set xs w q) + 1 ≡ count n xs
+count-set [] w q n h ne = absurd (none-not-some h)
+count-set (x ∷ xs) zero q n h ne = let e : x ≡ n = some-inj h in grind
+count-set (x ∷ xs) (suc w) q n h ne = grind (count-set xs w q n h ne)
+
+pub count-pos : (xs : List ℕ) (w n : ℕ) → get_elem? xs w ≡ Some n → 0 < count n xs
+count-pos [] w n h = absurd (none-not-some h)
+count-pos (x ∷ xs) zero n h = let e : x ≡ n = some-inj h in grind
+count-pos (x ∷ xs) (suc w) n h = grind (count-pos xs w n h)
+
+pub count-replicate : (m n : ℕ) → count n (replicate m n) ≡ m
+unfolding replicate
+count-replicate zero n = refl
+count-replicate (suc m) n = grind (count-replicate m n)
+
+pub at-replicate-is : (c i x y : ℕ) → get_elem? (replicate c x) i ≡ Some y → y ≡ x
+at-replicate-is c i x y h =
+    let b : i < length (replicate c x) = at_bound (replicate c x) i h in
+    let l : length (replicate c x) ≡ c = length-replicate c x in
+    let lt : i < c = omega in
+    some-inj (sym h ∙ at_replicate c i x lt)
+
+-- ---- The state between rounds
+
+pub nodup-snoc : (xs : List ℕ) (v : ℕ) → NoDup xs → mem v xs ≡ false → NoDup (xs ++ [ v ])
+nodup-snoc xs v nd fresh i j x hi hj =
+    let clash : (k : ℕ) → get_elem? xs k ≡ Some x → x ≡ v → ⊥ =
+        λ k at same. true-not-false (sym (subst (λ y. mem y xs ≡ true) same (mem-at xs k x at)) ∙ fresh) in
+    elim (snoc-at xs v i x hi) [
+      inl a ↦
+        elim (snoc-at xs v j x hj) [
+          inl b ↦ nd i j x a.1 b.1
+        | inr b ↦ absurd (clash i a.1 b.1)
+        ]
+    | inr a ↦
+        elim (snoc-at xs v j x hj) [
+          inl b ↦ absurd (clash j b.1 a.1)
+        | inr b ↦ a.0 ∙ sym b.0
+        ]
+    ]
+
+pub below-snoc : (n : ℕ) (xs : List ℕ) (v : ℕ) → Below n xs → v < n → Below n (xs ++ [ v ])
+below-snoc n xs v bl lt i x h =
+    elim (snoc-at xs v i x h) [
+      inl a ↦ bl i x a.1
+    | inr a ↦ subst (λ y. y < n) (sym a.1) lt
+    ]
+
+pub sorted-snoc :
+    (edges : List (ℕ × ℕ)) (xs : List ℕ) (v : ℕ) → Sorted edges xs
+    → ((e u : ℕ) → get_elem? edges e ≡ Some (u, v) → mem u xs ≡ true)
+    → Sorted edges (xs ++ [ v ])
+sorted-snoc edges xs v so free j w h e u he =
+    elim (snoc-at xs v j w h) [
+      inl a ↦
+        let lt : j < length xs = a.0 in
+        let t : take j (xs ++ [ v ]) ≡ take j xs = take-append_of_le j xs [ v ] (omega) in
+        subst (λ l. mem u l ≡ true) (sym t) (so j w a.1 e u he)
+    | inr a ↦
+        let t : take j (xs ++ [ v ]) ≡ xs = ap (λ k. take k (xs ++ [ v ])) a.0 ∙ take_left xs [ v ] in
+        subst (λ l. mem u l ≡ true) (sym t) (free e u (subst (λ y. get_elem? edges e ≡ Some (u, y)) a.1 he))
+    ]
+
+pub state-init :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (done : List Bool) → done ≡ replicate n false → State n edges done []
+state-init n edges done e =
+    let f : falses done ≡ n = ap falses e ∙ falses-replicate n in
+    ( ap length e ∙ length-replicate n false,
+      λ w lt. ap (λ l. get_elem? l w) e ∙ at_replicate n w false lt,
+      grind,
+      λ i j x hi hj. absurd (none-not-some hi),
+      λ i x h. absurd (none-not-some h),
+      λ j v h e2 u he. absurd (none-not-some h) )
+
+pub state-push :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (done : List Bool) (order : List ℕ) (v : ℕ)
+    → State n edges done order → v < n → get_elem? done v ≡ Some false
+    → ((e u : ℕ) → get_elem? edges e ≡ Some (u, v) → mem u order ≡ true)
+    → State n edges (set done v true) (order ++ [ v ])
+state-push n edges done order v st lt dv free =
+    let fresh : mem v order ≡ false = sym (some-inj (sym dv ∙ st.1 v lt)) in
+    let dl : length done ≡ n = st.0 in
+    let sync : (w : ℕ) → w < n → get_elem? (set done v true) w ≡ Some (mem w (order ++ [ v ])) =
+        λ w wl. elim (same_or_not w v) [
+          inl same ↦
+            let at : get_elem? (set done v true) v ≡ Some (mem v (order ++ [ v ])) =
+                at_set_same done v true (omega) ∙ ap (λ b. Some b) (sym (mem-snoc-self v order)) in
+            subst (λ y. get_elem? (set done v true) y ≡ Some (mem y (order ++ [ v ]))) (sym same) at
+        | inr diff ↦
+            at_set_other done v w true diff ∙ st.1 w wl ∙ ap (λ b. Some b) (sym (mem-snoc-other w v order diff))
+        ] in
+    let a : length (order ++ [ v ]) ≡ length order + 1 = length-append order [ v ] in
+    let b : falses (set done v true) + 1 ≡ falses done = falses-set done v dv in
+    let c : length order + falses done ≡ n = st.2 in
+    ( length-set done v true ∙ dl,
+      sync,
+      omega,
+      nodup-snoc order v st.3 fresh,
+      below-snoc n order v st.4 lt,
+      sorted-snoc edges order v st.5 free )
+
+-- ---- `blockers`
+
+pub block-transport :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (order pred pred' : List ℕ) (i i' : ℕ)
+    → BlockInv n edges order pred i → pred ≡ pred' → i ≡ i' → BlockInv n edges order pred' i'
+block-transport n edges order pred pred' i i' inv p q =
+    subst (λ x. BlockInv n edges order pred' x) q (subst (λ x. BlockInv n edges order x i) p inv)
+
+pub block-init : (n : ℕ) (edges : List (ℕ × ℕ)) (order pred : List ℕ) → pred ≡ replicate n n → BlockInv n edges order pred 0
+block-init n edges order pred e =
+    let is_n : (v p : ℕ) → get_elem? pred v ≡ Some p → p ≡ n =
+        λ v p h. at-replicate-is n v n p (subst (λ l. get_elem? l v ≡ Some p) e h) in
+    ( omega,
+      ap length e ∙ length-replicate n n,
+      λ v p h. let q : p ≡ n = is_n v p h in omega,
+      λ v p h lt. let q : p ≡ n = is_n v p h in absurd omega,
+      λ v h e2 u lt. absurd omega )
+
+pub block-set :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (done : List Bool) (order pred : List ℕ) (i u v : ℕ)
+    → BlockInv n edges order pred i → i < length edges → get_elem? edges i ≡ Some (u, v) → InRange n edges
+    → ((w : ℕ) → w < n → get_elem? done w ≡ Some (mem w order)) → get_elem? done u ≡ Some false
+    → BlockInv n edges order (set pred v u) (i + 1)
+block-set n edges done order pred i u v inv il he range sync du =
+    let r : (u < n) × (v < n) = range i u v he in
+    let ul : u < n = r.0 in
+    let fresh : mem u order ≡ false = sym (some-inj (sym du ∙ sync u ul)) in
+    let pl : length pred ≡ n = inv.1 in
+    ( omega,
+      length-set pred v u ∙ pl,
+      λ w p h. elim (at_set pred v w u h) [
+          inl a ↦ let pu : p ≡ u = a.1 in omega
+        | inr a ↦ inv.2 w p a.1
+        ],
+      λ w p h plt. elim (at_set pred v w u h) [
+          inl a ↦
+            ( subst (λ y. mem y order ≡ false) (sym a.1) fresh,
+              ( i,
+                omega,
+                subst (λ y. get_elem? edges i ≡ Some (y, w)) (sym a.1)
+                  (subst (λ z. get_elem? edges i ≡ Some (u, z)) (sym a.0) he) ) )
+        | inr a ↦
+            let old : (mem p order ≡ false) × ((e : ℕ) × (e < i) × (get_elem? edges e ≡ Some (p, w))) =
+                inv.3 w p a.1 plt in
+            let lt : old.1.0 < i = old.1.1 in
+            (old.0, (old.1.0, omega, old.1.2))
+        ],
+      λ w h e u2 el he2. elim (at_set pred v w u h) [
+          inl a ↦ let nu : n ≡ u = a.1 in absurd omega
+        | inr a ↦
+            let cases : (e < i) ⊎ (e ≡ i) = omega in
+            elim cases [
+              inl lt ↦ inv.4 w a.1 e u2 lt he2
+            | inr same ↦
+                let both : ◌≡◌ {A = Option (ℕ × ℕ)} (Some (u2, w)) (Some (u, v)) = sym he2 ∙ ap (λ k. get_elem? edges k) same ∙ he in
+                absurd (a.0 (pair-inj both).1)
+            ]
+        ] )
+
+pub block-keep :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (done : List Bool) (order pred : List ℕ) (i u v : ℕ)
+    → BlockInv n edges order pred i → i < length edges → get_elem? edges i ≡ Some (u, v) → InRange n edges
+    → ((w : ℕ) → w < n → get_elem? done w ≡ Some (mem w order)) → get_elem? done u ≡ Some true
+    → BlockInv n edges order pred (i + 1)
+block-keep n edges done order pred i u v inv il he range sync du =
+    let r : (u < n) × (v < n) = range i u v he in
+    let ul : u < n = r.0 in
+    let isdone : mem u order ≡ true = sym (some-inj (sym du ∙ sync u ul)) in
+    ( omega,
+      inv.1,
+      inv.2,
+      λ w p h plt.
+        let old : (mem p order ≡ false) × ((e : ℕ) × (e < i) × (get_elem? edges e ≡ Some (p, w))) =
+            inv.3 w p h plt in
+        let lt : old.1.0 < i = old.1.1 in
+        (old.0, (old.1.0, omega, old.1.2)),
+      λ w h e u2 el he2.
+        let cases : (e < i) ⊎ (e ≡ i) = omega in
+        elim cases [
+          inl lt ↦ inv.4 w h e u2 lt he2
+        | inr same ↦
+            let both : ◌≡◌ {A = Option (ℕ × ℕ)} (Some (u2, w)) (Some (u, v)) = sym he2 ∙ ap (λ k. get_elem? edges k) same ∙ he in
+            subst (λ y. mem y order ≡ true) (sym (pair-inj both).0) isdone
+        ] )
+
+-- ---- `emit_ready`
+
+pub emit-transport :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (pred order0 : List ℕ) (done done' : List Bool) (order order' : List ℕ)
+    (undone undone' v v' : ℕ)
+    → EmitInv n edges pred order0 done order undone v
+    → done ≡ done' → order ≡ order' → undone ≡ undone' → v ≡ v'
+    → EmitInv n edges pred order0 done' order' undone' v'
+emit-transport n edges pred order0 done done' order order' undone undone' v v' inv p q r s =
+    subst (λ x. EmitInv n edges pred order0 done' order' undone' x) s
+      (subst (λ x. EmitInv n edges pred order0 done' order' x v) r
+        (subst (λ x. EmitInv n edges pred order0 done' x undone v) q
+          (subst (λ x. EmitInv n edges pred order0 x order undone v) p inv)))
+
+pub emit-init :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (pred : List ℕ) (done : List Bool) (order : List ℕ)
+    → State n edges done order → Free n edges order pred (length edges)
+    → EmitInv n edges pred order done order n 0
+emit-init n edges pred done order st fr =
+    (omega, st, take-length order, fr, omega, λ _ w lt. absurd omega, λ lt. absurd omega, λ _ w lt. absurd omega)
+
+pub emit-skip :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (pred order0 : List ℕ) (done : List Bool) (order : List ℕ) (undone v : ℕ)
+    → EmitInv n edges pred order0 done order undone v → v < n → get_elem? done v ≡ Some true
+    → EmitInv n edges pred order0 done order undone (v + 1)
+emit-skip n edges pred order0 done order undone v inv lt dv =
+    let st : State n edges done order = inv.1 in
+    let isdone : mem v order ≡ true = sym (some-inj (sym dv ∙ st.1 v lt)) in
+    ( omega,
+      st,
+      inv.2,
+      inv.3,
+      inv.4,
+      λ un w wl.
+        let cases : (w < v) ⊎ (w ≡ v) = omega in
+        elim cases [
+          inl l ↦ inv.5 un w l
+        | inr q ↦ subst (λ y. mem y order ≡ true) (sym q) isdone
+        ],
+      λ ul. let r : (undone < v) × (mem undone order ≡ false) = inv.6 ul in let r0 : undone < v = r.0 in (omega, r.1),
+      λ same w wl wm p hp.
+        let cases : (w < v) ⊎ (w ≡ v) = omega in
+        elim cases [
+          inl l ↦ inv.7 same w l wm p hp
+        | inr q ↦ absurd (true-not-false (sym (subst (λ y. mem y order ≡ true) (sym q) isdone) ∙ wm))
+        ] )
+
+pub emit-push :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (pred order0 : List ℕ) (done : List Bool) (order : List ℕ) (undone v : ℕ)
+    → EmitInv n edges pred order0 done order undone v → v < n → get_elem? done v ≡ Some false
+    → get_elem? pred v ≡ Some n
+    → EmitInv n edges pred order0 (set done v true) (order ++ [ v ]) undone (v + 1)
+emit-push n edges pred order0 done order undone v inv lt dv hp =
+    let st : State n edges done order = inv.1 in
+    let free : (e u : ℕ) → get_elem? edges e ≡ Some (u, v) → mem u order ≡ true =
+        λ e u he. inv.3 v hp e u (at_bound edges e he) he in
+    let a : length (order ++ [ v ]) ≡ length order + 1 = length-append order [ v ] in
+    let b : length order0 ≤ length order = prefix-len order0 order inv.2 in
+    ( omega,
+      state-push n edges done order v st lt dv free,
+      prefix-snoc order0 order v inv.2,
+      λ w h e u el he. mem-snoc-true u v order (inv.3 w h e u el he),
+      inv.4,
+      λ un w wl.
+        let cases : (w < v) ⊎ (w ≡ v) = omega in
+        elim cases [
+          inl l ↦ mem-snoc-true w v order (inv.5 un w l)
+        | inr q ↦ subst (λ y. mem y (order ++ [ v ]) ≡ true) (sym q) (mem-snoc-self v order)
+        ],
+      λ ul.
+        let r : (undone < v) × (mem undone order ≡ false) = inv.6 ul in
+        let r0 : undone < v = r.0 in
+        (omega, mem-snoc-other undone v order (λ q. absurd omega) ∙ r.1),
+      λ same. absurd omega )
+
+pub emit-block :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (pred order0 : List ℕ) (done : List Bool) (order : List ℕ) (undone v p : ℕ)
+    → EmitInv n edges pred order0 done order undone v → v < n → get_elem? done v ≡ Some false
+    → get_elem? pred v ≡ Some p → p ≢ n → AtMost n pred
+    → EmitInv n edges pred order0 done order v (v + 1)
+emit-block n edges pred order0 done order undone v p inv lt dv hp ne am =
+    let st : State n edges done order = inv.1 in
+    let fresh : mem v order ≡ false = sym (some-inj (sym dv ∙ st.1 v lt)) in
+    let ple : p ≤ n = am v p hp in
+    ( omega,
+      st,
+      inv.2,
+      inv.3,
+      omega,
+      λ vn. absurd omega,
+      λ vl. (omega, fresh),
+      λ same w wl wm q hq.
+        let cases : (w < v) ⊎ (w ≡ v) = omega in
+        elim cases [
+          inl l ↦ inv.7 same w l wm q hq
+        | inr c ↦
+            let pq : p ≡ q = some-inj (sym hp ∙ ap (λ y. get_elem? pred y) (sym c) ∙ hq) in
+            omega
+        ] )
+
+-- ---- `find_cycle`
+
+pub walk-transport :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (order seen seen' path path' : List ℕ) (cur cur' : ℕ)
+    → WalkInv n edges order seen path cur → seen ≡ seen' → path ≡ path' → cur ≡ cur'
+    → WalkInv n edges order seen' path' cur'
+walk-transport n edges order seen seen' path path' cur cur' inv p q r =
+    subst (λ x. WalkInv n edges order seen' path' x) r
+      (subst (λ x. WalkInv n edges order seen' x cur) q
+        (subst (λ x. WalkInv n edges order x path cur) p inv))
+
+pub walk-init :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (order seen : List ℕ) (start : ℕ)
+    → seen ≡ replicate n n → start < n → mem start order ≡ false → WalkInv n edges order seen [] start
+walk-init n edges order seen start e sl fresh =
+    let c : count n seen ≡ n = ap (count n) e ∙ count-replicate n n in
+    ( ap length e ∙ length-replicate n n,
+      sl,
+      fresh,
+      grind,
+      λ w q h ne. absurd (ne (at-replicate-is n w n q (subst (λ l. get_elem? l w ≡ Some q) e h))),
+      λ k lt. absurd omega,
+      λ lt. absurd omega,
+      λ q w h. absurd (none-not-some h) )
+
+pub walk-step :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (order pred seen path : List ℕ) (cur cur' k : ℕ)
+    → WalkInv n edges order seen path cur → get_elem? seen cur ≡ Some n → get_elem? pred cur ≡ Some cur'
+    → HasBlocker n edges order pred k
+    → ((w : ℕ) → w < n → mem w order ≡ false → (p : ℕ) → get_elem? pred w ≡ Some p → p < n)
+    → WalkInv n edges order (set seen cur (length path)) (path ++ [ cur ]) cur'
+walk-step n edges order pred seen path cur cur' k inv hs hp blk stuck =
+    let cpos : 0 < count n seen = count-pos seen cur n hs in
+    let lc : length path + count n seen ≡ n = inv.3 in
+    let cs : count n (set seen cur (length path)) + 1 ≡ count n seen =
+        count-set seen cur (length path) n hs (λ q. absurd omega) in
+    let a : length (path ++ [ cur ]) ≡ length path + 1 = length-append path [ cur ] in
+    let cl : cur < n = inv.1 in
+    let c'l : cur' < n = stuck cur cl inv.2 cur' hp in
+    let hb : (mem cur' order ≡ false) × ((e : ℕ) × (e < k) × (get_elem? edges e ≡ Some (cur', cur))) =
+        blk cur cur' hp c'l in
+    ( length-set seen cur (length path) ∙ inv.0,
+      c'l,
+      hb.0,
+      omega,
+      λ w q h ne. elim (at_set seen cur w (length path) h) [
+          inl b ↦
+            ( omega,
+              ap (λ m. get_elem? (path ++ [ cur ]) m) b.1 ∙ at_end path cur ∙ ap (λ y. Some y) (sym b.0) )
+        | inr b ↦
+            let r : (q < length path) × (get_elem? path q ≡ Some w) = inv.4 w q b.1 ne in
+            let rl : q < length path = r.0 in
+            (omega, at_front path [ cur ] q rl ∙ r.1)
+        ],
+      λ j lt.
+        let cases : (suc j < length path) ⊎ (suc j ≡ length path) = omega in
+        elim cases [
+          inl l ↦
+            edge-eq edges (get_or path (suc j) 0) (get_or path j 0)
+              (get_or (path ++ [ cur ]) (suc j) 0) (get_or (path ++ [ cur ]) j 0)
+              (inv.5 j l)
+              (sym (get_or-append path [ cur ] 0 (suc j) l))
+              (sym (get_or-append path [ cur ] 0 j (omega)))
+        | inr q ↦
+            let pos : 0 < length path = omega in
+            let back : length path - 1 ≡ j = omega in
+            edge-eq edges cur (get_or path (length path - 1) 0)
+              (get_or (path ++ [ cur ]) (suc j) 0) (get_or (path ++ [ cur ]) j 0)
+              (inv.6 pos)
+              (sym (get_or-snoc-last path cur (suc j) q))
+              (ap (λ m. get_or path m 0) back ∙ sym (get_or-append path [ cur ] 0 j (omega)))
+        ],
+      λ _.
+        edge-eq edges cur' cur cur' (get_or (path ++ [ cur ]) (length (path ++ [ cur ]) - 1) 0)
+          (hb.1.0, hb.1.2)
+          refl
+          (sym (get_or-snoc-last path cur (length (path ++ [ cur ]) - 1) (omega))),
+      λ q w h. elim (snoc-at path cur q w h) [
+          inl b ↦
+            let ql : q < length path = b.0 in
+            let old : get_elem? seen w ≡ Some q = inv.7 q w b.1 in
+            let ne : w ≢ cur = λ e.
+                let qn : q ≡ n = some-inj (sym old ∙ ap (λ y. get_elem? seen y) e ∙ hs) in
+                absurd omega in
+            at_set_other seen cur w (length path) ne ∙ old
+        | inr b ↦
+            let sl : length seen ≡ n = inv.0 in
+            subst (λ y. get_elem? (set seen cur (length path)) y ≡ Some q) (sym b.1)
+              (at_set_same seen cur (length path) (omega) ∙ ap (λ y. Some y) (sym b.0))
+        ] )
+
+pub walk-smaller :
+    (n : ℕ) (seen path : List ℕ) (cur : ℕ) → get_elem? seen cur ≡ Some n → length path + count n seen ≡ n
+    → count n (set seen cur (length path)) < count n seen
+walk-smaller n seen path cur hs lc =
+    let cpos : 0 < count n seen = count-pos seen cur n hs in
+    let cs : count n (set seen cur (length path)) + 1 ≡ count n seen =
+        count-set seen cur (length path) n hs (λ q. absurd omega) in
+    omega
+
+pub cycle-of-walk :
+    (edges : List (ℕ × ℕ)) (path c : List ℕ) (cur s : ℕ)
+    → s < length path → get_elem? path s ≡ Some cur → Chain edges path → NoDup path
+    → (0 < length path → Edge edges cur (get_or path (length path - 1) 0))
+    → length c ≡ length path - s
+    → ((i : ℕ) → i < length c → get_or c i 0 ≡ get_or path (length path - 1 - i) 0)
+    → IsCycle edges c
+cycle-of-walk edges path c cur s sl hp ch nd lk lc at =
+    let g : get_or path s 0 ≡ cur = some-inj (sym (get_elem?-eq-get_or path 0 sl) ∙ hp) in
+    ( omega,
+      λ i lt.
+        let k : ℕ = length path - (i + 2) in
+        let kl : suc k < length path = omega in
+        let e1 : suc k ≡ length path - 1 - i = omega in
+        let e2 : k ≡ length path - 1 - suc i = omega in
+        edge-eq edges (get_or path (suc k) 0) (get_or path k 0) (get_or c i 0) (get_or c (suc i) 0)
+          (ch k kl)
+          (ap (λ m. get_or path m 0) e1 ∙ sym (at i (omega)))
+          (ap (λ m. get_or path m 0) e2 ∙ sym (at (suc i) lt)),
+      let e3 : s ≡ length path - 1 - (length c - 1) = omega in
+      let e4 : length path - 1 ≡ length path - 1 - 0 = omega in
+      edge-eq edges cur (get_or path (length path - 1) 0) (get_or c (length c - 1) 0) (get_or c 0 0)
+        (lk (omega))
+        (sym g ∙ ap (λ m. get_or path m 0) e3 ∙ sym (at (length c - 1) (omega)))
+        (ap (λ m. get_or path m 0) e4 ∙ sym (at 0 (omega))),
+      λ i j x hi hj.
+        let il : i < length c = at_bound c i hi in
+        let jl : j < length c = at_bound c j hj in
+        let gi : get_or c i 0 ≡ x = some-inj (sym (get_elem?-eq-get_or c 0 il) ∙ hi) in
+        let gj : get_or c j 0 ≡ x = some-inj (sym (get_elem?-eq-get_or c 0 jl) ∙ hj) in
+        let pi : get_elem? path (length path - 1 - i) ≡ Some x =
+            get_elem?-eq-get_or path 0 (omega) ∙ ap (λ y. Some y) (sym (at i il) ∙ gi) in
+        let pj : get_elem? path (length path - 1 - j) ≡ Some x =
+            get_elem?-eq-get_or path 0 (omega) ∙ ap (λ y. Some y) (sym (at j jl) ∙ gj) in
+        let same : length path - 1 - i ≡ length path - 1 - j = nd (length path - 1 - i) (length path - 1 - j) x pi pj in
+        omega )
+
+pub nodup-of-seen :
+    (path seen : List ℕ) → ((q w : ℕ) → get_elem? path q ≡ Some w → get_elem? seen w ≡ Some q) → NoDup path
+nodup-of-seen path seen back i j x hi hj = some-inj (sym (back i x hi) ∙ back j x hj)
+
+-- ---- `reversed_from`
+
+pub rev-transport :
+    (path : List ℕ) (s : ℕ) (out out' : List ℕ) (k k' : ℕ)
+    → RevInv path s out k → out ≡ out' → k ≡ k' → RevInv path s out' k'
+rev-transport path s out out' k k' inv p q =
+    subst (λ x. RevInv path s out' x) q (subst (λ x. RevInv path s x k) p inv)
+
+pub rev-step :
+    (path : List ℕ) (s : ℕ) (out : List ℕ) (k x : ℕ)
+    → RevInv path s out k → s < k → get_elem? path (k - 1) ≡ Some x
+    → RevInv path s (out ++ [ x ]) (k - 1)
+rev-step path s out k x inv sk hx =
+    let kl : k ≤ length path = inv.1 in
+    let lo : length out ≡ length path - k = inv.2 in
+    let a : length (out ++ [ x ]) ≡ length out + 1 = length-append out [ x ] in
+    let g : get_or path (k - 1) 0 ≡ x = some-inj (sym (get_elem?-eq-get_or path 0 (omega)) ∙ hx) in
+    ( omega,
+      omega,
+      omega,
+      λ i lt.
+        let cases : (i < length out) ⊎ (i ≡ length out) = omega in
+        elim cases [
+          inl l ↦ get_or-append out [ x ] 0 i l ∙ inv.3 i l
+        | inr q ↦
+            let e : k - 1 ≡ length path - 1 - i = omega in
+            get_or-snoc-last out x i q ∙ sym g ∙ ap (λ m. get_or path m 0) e
+        ] )
+
+-- ---- The result
+
+pub falses-all : (bs : List Bool) → ((w : ℕ) → w < length bs → get_elem? bs w ≡ Some true) → falses bs ≡ 0
+falses-all [] h = refl
+falses-all (b ∷ bs) h =
+    let hb : b ≡ true = some-inj (h 0 (omega)) in
+    let rest : falses bs ≡ 0 = falses-all bs (λ w lt. h (suc w) (omega)) in
+    grind
+
+pub topo-of-state :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (done : List Bool) (order : List ℕ)
+    → State n edges done order → Covers n order → IsTopoOrder n edges order
+topo-of-state n edges done order st cov =
+    let dl : length done ≡ n = st.0 in
+    let f : falses done ≡ 0 =
+        falses-all done (λ w lt. st.1 w (omega) ∙ ap (λ b. Some b) (cov w (omega))) in
+    let c : length order + falses done ≡ n = st.2 in
+    (omega, st.3, st.4, cov, st.5)
+
+-- ---- A cycle rules out every topological order
+
+pub before-of-take :
+    (xs : List ℕ) (j u : ℕ) → mem u (take j xs) ≡ true → (q : ℕ) × (q < j) × (get_elem? xs q ≡ Some u)
+before-of-take xs zero u h = absurd (true-not-false (sym h))
+before-of-take [] (suc j) u h = absurd (true-not-false (sym h))
+before-of-take (x ∷ xs) (suc j) u h =
+    elim (same_or_not u x) [
+      inl e ↦ (0, omega, ap (λ y. Some y) (sym e))
+    | inr ne ↦
+        let h2 : mem u (take j xs) ≡ true = grind in
+        let r : (q : ℕ) × (q < j) × (get_elem? xs q ≡ Some u) = before-of-take xs j u h2 in
+        (suc r.0, omega, r.2)
+    ]
+
+pub at-of-mem : (xs : List ℕ) (u : ℕ) → mem u xs ≡ true → (q : ℕ) × (get_elem? xs q ≡ Some u)
+at-of-mem xs u h =
+    let r : (q : ℕ) × (q < length xs) × (get_elem? xs q ≡ Some u) =
+        before-of-take xs (length xs) u (subst (λ l. mem u l ≡ true) (sym (take-length xs)) h) in
+    (r.0, r.2)
+
+-- Along a cycle, each vertex sits later in a topological order than the one before.
+pub cycle-climbs :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (c o : List ℕ) (p0 : ℕ)
+    → InRange n edges → IsCycle edges c → IsTopoOrder n edges o → get_elem? o p0 ≡ Some (get_or c 0 0)
+    → (i : ℕ) → i < length c → (p : ℕ) × (get_elem? o p ≡ Some (get_or c i 0)) × (p0 + i ≤ p)
+cycle-climbs n edges c o p0 range cyc topo h0 zero lt = (p0, h0, omega)
+cycle-climbs n edges c o p0 range cyc topo h0 (suc i) lt =
+    let prev : (p : ℕ) × (get_elem? o p ≡ Some (get_or c i 0)) × (p0 + i ≤ p) =
+        cycle-climbs n edges c o p0 range cyc topo h0 i (omega) in
+    let ed : Edge edges (get_or c i 0) (get_or c (suc i) 0) = cyc.1 i lt in
+    let ends : (get_or c i 0 < n) × (get_or c (suc i) 0 < n) = range ed.0 (get_or c i 0) (get_or c (suc i) 0) ed.1 in
+    let at : (q : ℕ) × (get_elem? o q ≡ Some (get_or c (suc i) 0)) =
+        at-of-mem o (get_or c (suc i) 0) (topo.3 (get_or c (suc i) 0) ends.1) in
+    let bf : (q : ℕ) × (q < at.0) × (get_elem? o q ≡ Some (get_or c i 0)) =
+        before-of-take o at.0 (get_or c i 0) (topo.4 at.0 (get_or c (suc i) 0) at.1 ed.0 (get_or c i 0) ed.1) in
+    let same : bf.0 ≡ prev.0 = topo.1 bf.0 prev.0 (get_or c i 0) bf.2 prev.1 in
+    let l1 : bf.0 < at.0 = bf.1 in
+    let l2 : p0 + i ≤ prev.0 = prev.2 in
+    (at.0, at.1, omega)
+
+pub cycle-excludes-order :
+    (n : ℕ) (edges : List (ℕ × ℕ)) (c o : List ℕ)
+    → InRange n edges → IsCycle edges c → IsTopoOrder n edges o → ⊥
+cycle-excludes-order n edges c o range cyc topo =
+    let pos : 0 < length c = cyc.0 in
+    let last : ℕ = get_or c (length c - 1) 0 in
+    let first : ℕ = get_or c 0 0 in
+    let ec : Edge edges last first = cyc.2 in
+    let ends : (last < n) × (first < n) = range ec.0 last first ec.1 in
+    let at0 : (q : ℕ) × (get_elem? o q ≡ Some first) = at-of-mem o first (topo.3 first ends.1) in
+    let far : (p : ℕ) × (get_elem? o p ≡ Some last) × (at0.0 + (length c - 1) ≤ p) =
+        cycle-climbs n edges c o at0.0 range cyc topo at0.1 (length c - 1) (omega) in
+    let bf : (q : ℕ) × (q < at0.0) × (get_elem? o q ≡ Some last) =
+        before-of-take o at0.0 last (topo.4 at0.0 first at0.1 ec.0 last ec.1) in
+    let same : bf.0 ≡ far.0 = topo.1 bf.0 far.0 last bf.2 far.1 in
+    let l1 : bf.0 < at0.0 = bf.1 in
+    let l2 : at0.0 + (length c - 1) ≤ far.0 = far.2 in
+    absurd omega
